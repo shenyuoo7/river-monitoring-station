@@ -1,21 +1,25 @@
-# Mayfly 水质监测站探头接线与通信诊断系统
+# Mayfly 河流水质监测站的 SDI-12 探头诊断
 
-将监测站原理图上的探头接线与 SDI-12 事务记录对应起来，从物理端口一直查到单次测量的返回值。按测量周期区分未应答、数据块断序和读数不全。
+野外监测站缺一笔读数时，维护人员需要区分探头没应答、回错地址，还是返回的数据不全。EnviroDIY Mayfly 的记录程序用 RTC 给采样记录标时，再写入 microSD。本仓库针对 Hydros 21 探头，将一份已整理的 SDI-12 收发记录按测量周期还原，保留每次发起测量的时间、结果和读数。
 
-## 检查一次 SDI-12 探头测量
+## 从板上插座查到测量命令
 
-运行环境为 Python 3.11 或更高版本。
+在 Mayfly v1.1 revB 原理图中，J11、J12 的 2 脚均接数据线 D7，4 脚接地。两个插座的 3 脚分别经过 JP4、JP3，现场核对供电时需结合实际跳线和转接线。离线程序从 CSV 的 `ms,tx,rx` 三列开始，输入是已解码的命令和响应。默认地址为 `1`，`1M!` 的应答末位声明读数个数，后续从 `1D0!` 开始按块号收集带符号数值。
+
+| 合成记录中的时间 | 总线事务 | 报告中的周期结果 |
+| --- | --- | --- |
+| 0 ms | 发起测量，D0 返回三个值 | `ok`，读数为 40.5、123、−2.5 |
+| 2000 ms | 发出 `1M!`，应答为空 | `no_response` |
+| 5000 → 6000 ms | `1M!` 收到 `10013`，一秒后读 D0 | 5000 ms 发起的周期为 `ok`，读数为 41.5、125、−2.4 |
+
+## 回放这三次测量
+
+从仓库根目录运行，使用 Python 3.11 或更高版本和标准库。
 
 ```sh
 cd project-extensions/river-monitoring-station
-python sdi12_capture.py demo.csv
+python -B sdi12_capture.py demo.csv || [ "$?" -eq 1 ]
 python -B -m unittest discover -s . -v
 ```
 
-合成回放中，第 2 秒的测量命令没有应答，第 5 秒发起的下一次测量在第 6 秒收齐三个值。另用错地址与缺读数样例验证了两类异常会分别报告。
-
-## 实现与文档
-
-- [查看核心源码 · sdi12_capture.py](project-extensions/river-monitoring-station/sdi12_capture.py)
-- [电路设计](hardware) · [记录仪程序](examples) · [板卡资料](doc)
-- [接口、输入格式与示例](project-extensions/river-monitoring-station/IMPLEMENTATION.md) · [Mayfly 板卡资料](README.upstream.md)
+示例 JSON 的 `failed_cycles` 为 1，回放程序以状态码 1 报告这次无应答。两项回归另行核对恢复后的读数、错误地址与数量不足。报告可定位异常事务，接头供电、总线电平和探头精度需要现场测量。
